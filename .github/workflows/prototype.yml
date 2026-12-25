@@ -16,6 +16,7 @@ on:
           - smoke
           - build
           - gstmse
+          - check
         default: smoke
 
 permissions:
@@ -81,6 +82,11 @@ jobs:
         run: |
           df -h /
           cargo check --locked -p servo-media-player -p servo-media-gstreamer
+      - name: Check script and media crates
+        if: ${{ inputs.job == 'check' }}
+        run: |
+          df -h /
+          cargo check --locked -p servo-script -p servo-media-player -p servo-media-gstreamer
       - name: Build servoshell (dev)
         if: ${{ inputs.job == 'build' }}
         run: |
