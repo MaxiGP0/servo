@@ -62,9 +62,10 @@ def main():
     log = open(log_path, "w", encoding="utf-8", errors="replace")
     httpd = start_http_server(here)
     cfg = tempfile.mkdtemp(prefix="servo-mse-smoke-")
+    userscripts = os.path.join(here, "userscripts")
     proc = subprocess.Popen(
         [exe, "-z", f"--webdriver={WD_PORT}", "--enable-experimental-web-platform-features",
-         "--temporary-storage", f"--config-dir={cfg}"],
+         "--temporary-storage", f"--config-dir={cfg}", f"--userscripts={userscripts}"],
         cwd=os.path.dirname(exe), stdout=log, stderr=subprocess.STDOUT,
     )
     rc = 0
@@ -126,18 +127,13 @@ def main():
                 break
         print(json.dumps(result, indent=2, ensure_ascii=False))
 
-        # 3) YouTube probe
+        # 3) YouTube probes
         if not skip_youtube:
-            print("=== YouTube probe ===")
-            t0 = time.time()
-            nav = wd_req("POST", f"/session/{sid}/url",
-                         {"url": "https://www.youtube.com/watch?v=jNQXAC9IVRw"}, timeout=120)
-            print(f"navigate ({time.time()-t0:.1f}s):", json.dumps(nav)[:200])
-            time.sleep(10)
             info_js = """
                 const v = document.querySelector('video');
                 const text = (document.body ? document.body.innerText : '').replace(/\\s+/g, ' ').trim();
                 const ranges = (t) => { const out = []; if (!t) return out; for (let i = 0; i < t.length; i++) out.push([t.start(i), t.end(i)]); return out; };
+                const frames = Array.from(document.querySelectorAll('iframe')).map(f => String(f.src || '').slice(0, 120));
                 return {
                   title: document.title, href: location.href, mse: typeof MediaSource,
                   video: v ? { readyState: v.readyState, networkState: v.networkState,
@@ -147,13 +143,58 @@ def main():
                                videoWidth: v.videoWidth, videoHeight: v.videoHeight,
                                buffered: ranges(v.buffered) } : null,
                   hasUnsupportedText: /no puedes reproducir|not supported|update your browser|actualiza tu navegador/i.test(text),
-                  textSnippet: text.slice(0, 260),
-                  playState: window.__playState || null
+                  hasBotCheckText: /not a bot|no eres un bot|confirm you|confirma que no eres/i.test(text),
+                  textSnippet: text.slice(0, 220),
+                  iframes: frames,
+                  playState: window.__playState || null,
+                  mseTrace: (window.__mseTrace || []).slice(-30)
                 };
             """
-            before = js(info_js)
-            print("--- before play ---")
-            print(json.dumps(before, indent=2, ensure_ascii=False))
+            probes = [
+                ("watch", "https://www.youtube.com/watch?v=jNQXAC9IVRw"),
+                ("embed", "https://www.youtube.com/embed/jNQXAC9IVRw"),
+                ("nocookie-embed", "https://www.youtube-nocookie.com/embed/jNQXAC9IVRw"),
+            ]
+            for name, url in probes:
+                print(f"=== YouTube probe: {name} ({url}) ===")
+                js("window.__playState = null; window.__mseTrace = [];")
+                t0 = time.time()
+                nav = wd_req("POST", f"/session/{sid}/url", {"url": url}, timeout=120)
+                print(f"navigate ({time.time()-t0:.1f}s):", json.dumps(nav)[:200])
+                time.sleep(8)
+                before = js(info_js)
+                print("--- before play ---")
+                print(json.dumps(before, indent=2, ensure_ascii=False))
+                js("""
+                    const v = document.querySelector('video');
+                    if (v) {
+                      v.muted = true;
+                      const p = v.play();
+                      window.__playState = 'pending';
+                      if (p && p.then) { p.then(() => { window.__playState = 'resolved'; }).catch(e => { window.__playState = 'rejected: ' + e; }); }
+                    }
+                    return window.__playState;
+                """)
+                time.sleep(8)
+                after = js(info_js)
+                print("--- after 8s of play() ---")
+                print(json.dumps(after, indent=2, ensure_ascii=False))
+
+            # Channel-first path: open a channel page, then click the first video link.
+            print("=== YouTube probe: channel-first (@jawed/videos) ===")
+            js("window.__playState = null; window.__mseTrace = [];")
+            nav = wd_req("POST", f"/session/{sid}/url", {"url": "https://www.youtube.com/@jawed/videos"}, timeout=120)
+            print("navigate:", json.dumps(nav)[:200])
+            time.sleep(8)
+            clicked = js("""
+                const a = document.querySelector('a[href*="/watch?v="]');
+                if (a) { const href = a.href; a.click(); return href; }
+                return null;
+            """)
+            print("clicked link:", clicked)
+            time.sleep(10)
+            after = js(info_js)
+            print(json.dumps(after, indent=2, ensure_ascii=False))
             js("""
                 const v = document.querySelector('video');
                 if (v) {
@@ -164,10 +205,10 @@ def main():
                 }
                 return window.__playState;
             """)
-            time.sleep(10)
-            after = js(info_js)
-            print("--- after 10s of play() ---")
-            print(json.dumps(after, indent=2, ensure_ascii=False))
+            time.sleep(8)
+            after2 = js(info_js)
+            print("--- channel-first after 8s of play() ---")
+            print(json.dumps(after2, indent=2, ensure_ascii=False))
 
         wd_req("DELETE", f"/session/{sid}")
         return rc
