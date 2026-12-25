@@ -105,7 +105,8 @@ def main():
         out("webdriver up:", up)
         if not up:
             return 1
-        s = wd_req("POST", "/session", {"capabilities": {"alwaysMatch": {"browserName": "servo"}}})
+        s = wd_req("POST", "/session", {"capabilities": {"alwaysMatch": {
+            "browserName": "servo", "pageLoadStrategy": "none"}}})
         sid = s.get("value", {}).get("sessionId")
         out("session:", sid)
         if not sid:
