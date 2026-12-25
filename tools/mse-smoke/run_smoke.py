@@ -77,7 +77,7 @@ def main():
         return 2
     exe = os.path.abspath(sys.argv[1])
     skip_youtube = "--skip-youtube" in sys.argv
-    use_userscripts = "--no-userscripts" not in sys.argv
+    use_userscripts = "--userscripts" in sys.argv
     here = os.path.dirname(os.path.abspath(__file__))
     log_path = os.environ.get("SMOKE_LOG", os.path.join(tempfile.gettempdir(), "mse-smoke-servoshell.log"))
     log = open(log_path, "w", encoding="utf-8", errors="replace")
@@ -146,8 +146,9 @@ def main():
         # 2) Local MSE page with real segments
         set_stage("local mse page")
         out("=== MSE local page ===")
+        t0 = time.time()
         nav = wd_req("POST", f"/session/{sid}/url", {"url": f"http://127.0.0.1:{HTTP_PORT}/index.html"}, timeout=45)
-        out("navigate:", json.dumps(nav)[:200])
+        out(f"navigate ({time.time()-t0:.1f}s):", json.dumps(nav)[:200])
         result = None
         for _ in range(50):
             time.sleep(0.5)
