@@ -211,17 +211,55 @@ def main():
         try:
             if b.wait_ready() and b.new_session():
                 result = None
-                deadline = time.time() + 35
+                deadline = time.time() + 25
+                ready = False
                 while time.time() < deadline:
                     time.sleep(0.5)
-                    result = b.js("return window.__result || null;", timeout=10)
-                    if isinstance(result, dict) and result.get("done"):
+                    state = b.js("return { readyForPlay: !!(window.__result && window.__result.readyForPlay), done: !!(window.__result && window.__result.done) };", timeout=10)
+                    if isinstance(state, dict) and state.get("readyForPlay"):
+                        ready = True
                         break
+                out("readyForPlay:", ready)
+                if ready:
+                    el = wd_req("POST", f"/session/{b.sid}/element", {"using": "css selector", "value": "#playBtn"}, timeout=15)
+                    out("element:", json.dumps(el)[:200])
+                    eid = None
+                    if isinstance(el.get("value"), dict):
+                        eid = el["value"].get("element-6066-11e4-a52e-4f735466cecf")
+                    if eid:
+                        click = wd_req("POST", f"/session/{b.sid}/element/{eid}/click", {}, timeout=15)
+                        out("click:", json.dumps(click)[:200])
+                    deadline = time.time() + 15
+                    while time.time() < deadline:
+                        time.sleep(0.5)
+                        result = b.js("return window.__result || null;", timeout=10)
+                        if isinstance(result, dict) and result.get("done"):
+                            break
+                else:
+                    result = b.js("return window.__result || null;", timeout=10)
                 out(json.dumps(result, indent=2, ensure_ascii=False))
                 if not (isinstance(result, dict) and result.get("done")):
                     print_log_tail(b.log_path, 30)
         finally:
             b.close()
+
+        # 2b) YouTube embed inside a local page (proper referer/origin, iframe API postMessage)
+        if not skip_youtube:
+            set_stage("youtube embed-page (iframe api)")
+            out("=== YouTube embed via iframe API (local page) ===")
+            b = Browser(exe, f"http://127.0.0.1:{HTTP_PORT}/embed.html", exe_args, log_dir, "embed-page")
+            try:
+                if b.wait_ready() and b.new_session():
+                    time.sleep(10)
+                    out("--- before play ---")
+                    out(json.dumps(b.js("return window.__yt || null;"), indent=2, ensure_ascii=False))
+                    out("cmd:", b.js("window.__ytCmd('mute'); window.__ytCmd('playVideo'); return 'sent';"))
+                    time.sleep(10)
+                    out("--- after 10s of playVideo ---")
+                    out(json.dumps(b.js("return window.__yt || null;"), indent=2, ensure_ascii=False))
+                    print_log_tail(b.log_path, 15)
+            finally:
+                b.close()
 
         # 3) YouTube probes
         if not skip_youtube:

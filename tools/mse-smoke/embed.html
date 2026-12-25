@@ -1,0 +1,42 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>YT embed smoke</title>
+<iframe id="f" width="640" height="360"
+  src="https://www.youtube.com/embed/jNQXAC9IVRw?enablejsapi=1&origin=http%3A%2F%2F127.0.0.1%3A8765"
+  allow="autoplay; encrypted-media" allowfullscreen></iframe>
+<pre id="out">starting</pre>
+<script>
+window.__yt = { events: [], errors: [], ready: false, currentTime: null, playerState: null };
+function note(s) {
+  if (window.__yt.events.length < 300) window.__yt.events.push(s);
+  document.getElementById('out').textContent = JSON.stringify(window.__yt, null, 1);
+}
+window.addEventListener('message', function (e) {
+  try {
+    var d = typeof e.data === 'string' ? JSON.parse(e.data) : e.data;
+    if (d && d.event) {
+      if (d.event === 'onReady') { window.__yt.ready = true; note('onReady'); }
+      else if (d.event === 'onError') { window.__yt.errors.push(d.info); note('onError:' + d.info); }
+      else if (d.event === 'infoDelivery' && d.info) {
+        if (d.info.currentTime !== undefined) window.__yt.currentTime = d.info.currentTime;
+        if (d.info.playerState !== undefined) window.__yt.playerState = d.info.playerState;
+        if (d.info.videoData) window.__yt.videoData = { title: d.info.videoData.title, video_id: d.info.videoData.video_id };
+        note('infoDelivery state=' + window.__yt.playerState + ' t=' + window.__yt.currentTime);
+      } else {
+        note(d.event);
+      }
+    }
+  } catch (err) {
+    note('parse-error ' + String(err).slice(0, 100));
+  }
+});
+window.__ytCmd = function (func) {
+  var f = document.getElementById('f');
+  try {
+    f.contentWindow.postMessage(JSON.stringify({ event: 'command', func: func, args: [] }), '*');
+    note('sent command ' + func);
+  } catch (e) {
+    note('command error ' + e);
+  }
+};
+</script>

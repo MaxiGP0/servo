@@ -2,6 +2,7 @@
 <meta charset="utf-8">
 <title>MSE smoke</title>
 <video id="v" muted playsinline width="320" height="180"></video>
+<button id="playBtn" style="display:none">play</button>
 <pre id="out">starting</pre>
 <script>
 window.__result = { log: [], scenarios: [], chosen: null, events: [], video: null, error: null, done: false };
@@ -121,6 +122,12 @@ async function run() {
     R.endOfStreamError = String(e);
     log('endOfStream error: ' + e);
   }
+  R.readyForPlay = true;
+  const btn = document.getElementById('playBtn');
+  btn.style.display = 'inline-block';
+  log('waiting for play button click');
+  await new Promise(res => btn.addEventListener('click', res, { once: true }));
+  log('play button clicked');
   try {
     await v.play();
     R.playResolved = true;
