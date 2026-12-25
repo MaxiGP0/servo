@@ -105,15 +105,16 @@ def main():
         out("webdriver up:", up)
         if not up:
             return 1
-        s = wd_req("POST", "/session", {"capabilities": {"alwaysMatch": {
-            "browserName": "servo", "pageLoadStrategy": "none"}}})
+        s = wd_req("POST", "/session", {"capabilities": {"alwaysMatch": {"browserName": "servo"}}})
         sid = s.get("value", {}).get("sessionId")
         out("session:", sid)
         if not sid:
             out("session error:", s)
             return 1
-        wd_req("POST", f"/session/{sid}/timeouts",
-               {"pageLoad": 25000, "script": 25000, "implicit": 0})
+        # Keep the default pageLoad timeout: a short one makes media pages that delay
+        # the document load event fail with "Load timed out".
+        out("timeouts:", json.dumps(wd_req("POST", f"/session/{sid}/timeouts",
+                                           {"script": 30000, "implicit": 0}))[:200])
 
         def js(script, timeout=45):
             r = wd_req("POST", f"/session/{sid}/execute/sync", {"script": script, "args": []}, timeout=timeout)
