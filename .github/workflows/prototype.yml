@@ -316,7 +316,7 @@ jobs:
           ref: ${{ inputs.ref }}
           fetch-depth: 1
       - name: Show disk space
-        run: Get-PSDrive C | Select-Object Name,@{n='FreeGB';e={[math]::Round($_.Free/1GB,1)}} | Format-List
+        run: Get-PSDrive -PSProvider FileSystem | Select-Object Name,@{n='FreeGB';e={[math]::Round($_.Free/1GB,1)}},@{n='UsedGB';e={[math]::Round($_.Used/1GB,1)}} | Format-Table -AutoSize
       - name: Setup Python
         uses: actions/setup-python@v6
         with:
@@ -338,6 +338,15 @@ jobs:
         run: |
           rustup set default-host x86_64-pc-windows-msvc
           rustup show
+          $cargoExe = (rustup which cargo).Trim()
+          "cargo from rustup: $cargoExe"
+          $cargoDir = Split-Path $cargoExe -Parent
+          $cargoDir | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          $env:PATH = "$cargoDir;$env:PATH"
+          "CARGO_HOME=$env:USERPROFILE\.cargo" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "RUSTUP_HOME=$env:USERPROFILE\.rustup" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          cargo --version
+          rustc --version
       - name: Download GStreamer 1.28.3 Windows installer
         run: |
           $url = "https://github.com/MaxiGP0/servo/releases/download/gst-win-1.28.3/gstreamer-1.0-msvc-x86_64-1.28.3.exe"
