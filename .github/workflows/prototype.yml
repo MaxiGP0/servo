@@ -104,7 +104,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
-      - name: Install GStreamer dev and plugins (Ubuntu 24.04: 1.24)
+      - name: Install GStreamer dev and plugins (Ubuntu 24.04, GStreamer 1.24)
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
