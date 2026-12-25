@@ -2,5 +2,7 @@
 // and a valid python list[str] after stripping the `//` comments at the beginning of lines (from gstreamer.py).
 [
 // gst-plugins-bad
-"gstwasapi"
+"gstwasapi",
+// GStreamer MSE plugin: registers the msesrc element that handles the mse:// URI
+"gstmse"
 ]
