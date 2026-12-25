@@ -15,6 +15,7 @@ on:
         options:
           - smoke
           - build
+          - gstmse
         default: smoke
 
 permissions:
@@ -97,3 +98,35 @@ jobs:
           path: target/debug/servoshell
           if-no-files-found: error
           compression-level: 0
+
+  gstmse:
+    if: ${{ inputs.job == 'gstmse' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Install GStreamer dev and plugins (Ubuntu 24.04: 1.24)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config git ca-certificates \
+            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
+            gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
+            gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly gstreamer1.0-libav
+      - name: Install Rust 1.99.1
+        run: |
+          rustup toolchain install 1.99.1 --profile minimal
+          rustup default 1.99.1
+      - name: Clone gstmse-rs
+        run: git clone --depth 1 https://gitlab.freedesktop.org/slomo/gstmse-rs.git gstmse-rs-ref
+      - name: Check GStreamer version
+        run: |
+          pkg-config --modversion gstreamer-1.0
+          gst-inspect-1.0 --version | head -3
+      - name: Build and test gstmse-rs (lib tests)
+        working-directory: gstmse-rs-ref
+        run: |
+          cargo test --lib --locked 2>&1 | tail -40
+      - name: Build gstmse-rs example player
+        working-directory: gstmse-rs-ref
+        run: |
+          cargo build --example player --locked 2>&1 | tail -20
