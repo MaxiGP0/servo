@@ -301,7 +301,7 @@ jobs:
 
   windows-build:
     if: ${{ inputs.job == 'windows-build' }}
-    runs-on: windows-latest
+    runs-on: windows-2022
     timeout-minutes: 240
     defaults:
       run:
