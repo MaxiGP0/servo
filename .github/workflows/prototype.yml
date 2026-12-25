@@ -333,7 +333,7 @@ jobs:
       - name: Set LIBCLANG_PATH
         run: |
           "LIBCLANG_PATH=$env:LLVM_PATH\bin" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          "PATH=$env:LLVM_PATH\bin;$env:PATH" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          "$env:LLVM_PATH\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
       - name: Install Rust toolchain from rust-toolchain.toml
         run: |
           rustup set default-host x86_64-pc-windows-msvc
@@ -372,13 +372,22 @@ jobs:
           Test-Path (Join-Path $root "bin\ffi-7.dll")
           Test-Path (Join-Path $root "bin\pkg-config.exe")
           "GSTREAMER_1_0_ROOT_MSVC_X86_64=$root" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          "PATH=$root\bin;$env:PATH" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          "$root\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          $env:PATH = "$root\bin;$env:PATH"
           Get-ChildItem (Join-Path $root "lib\pkgconfig") | Where-Object { $_.Name -match "gstreamer" } | Select-Object -First 20 -ExpandProperty Name
           Get-ChildItem (Join-Path $root "lib\gstreamer-1.0") -Filter "gstisomp4.dll" | Select-Object -ExpandProperty FullName
       - name: Fetch build dependencies (moztools)
-        run: .\mach fetch
+        run: |
+          $cargoDir = Split-Path ((rustup which cargo).Trim()) -Parent
+          $env:PATH = "$cargoDir;$env:PATH"
+          "cargo for mach fetch: $((Get-Command cargo).Source)"
+          .\mach fetch
       - name: Build servoshell with MSE
-        run: .\mach build --dev --locked -j 4 --features media-gstreamer-mse
+        run: |
+          $cargoDir = Split-Path ((rustup which cargo).Trim()) -Parent
+          $env:PATH = "$cargoDir;$env:PATH"
+          "cargo for mach build: $((Get-Command cargo).Source)"
+          .\mach build --dev --locked -j 4 --features media-gstreamer-mse
       - name: Inspect build output
         run: |
           Get-Item target\debug\servoshell.exe | Select-Object Length,LastWriteTime
