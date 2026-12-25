@@ -17,6 +17,7 @@ on:
           - build
           - gstmse
           - check
+          - mse-smoke
         default: smoke
       build-args:
         description: "Extra arguments for mach build (e.g. --features media-gstreamer-mse)"
@@ -28,6 +29,11 @@ on:
         required: false
         default: false
         type: boolean
+      build-run-id:
+        description: "Run ID of a successful Prototype Build whose servoshell artifact to smoke test (for job=mse-smoke)"
+        required: false
+        default: ""
+        type: string
 
 permissions:
   contents: read
@@ -213,3 +219,62 @@ jobs:
         working-directory: gstmse-rs-ref
         run: |
           cargo build --example player --locked
+
+  mse-smoke:
+    if: ${{ inputs.job == 'mse-smoke' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Checkout smoke tools
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 1
+      - name: Install runtime dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            curl xz-utils python3 xvfb ca-certificates \
+            libgl1 libegl1 libgles2 libx11-6 libxext6 libxi6 libxfixes3 libxrandr2 \
+            libxrender1 libxcomposite1 libxdamage1 libxcb1 libxcb-shm0 libxkbcommon0 \
+            libxkbcommon-x11-0 libdrm2 libgbm1 libudev1 libvulkan1 libasound2t64 libpulse0
+      - name: Download GStreamer 1.28.3 bundle
+        run: |
+          mkdir -p "$RUNNER_TEMP/gst"
+          curl -L --fail --retry 3 -o "$RUNNER_TEMP/gst/gst.tar.xz" "https://github.com/MaxiGP0/servo/releases/download/gst-bundle-1.28.3/gst-bundle-1.28.3.tar.xz"
+          echo "03dbe9d7ba5ce9df8635e52260c7bf69f7031519834dad7fdf6a23aa71de2782  $RUNNER_TEMP/gst/gst.tar.xz" | sha256sum -c -
+          tar -xJf "$RUNNER_TEMP/gst/gst.tar.xz" -C "$RUNNER_TEMP/gst"
+          PC=$(find "$RUNNER_TEMP/gst" -name 'gstreamer-1.0.pc' | head -1)
+          PCDIR=$(dirname "$PC")
+          GST_H=$(find "$RUNNER_TEMP/gst" -path '*/gstreamer-1.0/gst/gst.h' | head -1)
+          ROOT=$(dirname "$(dirname "$(dirname "$(dirname "$GST_H")")")")
+          LIBDIR=$(dirname "$(find "$RUNNER_TEMP/gst" -name 'libgstreamer-1.0.so*' | head -1)")
+          PLUGDIR=$(dirname "$(find "$RUNNER_TEMP/gst" -name 'libgstcoreelements.so' | head -1)")
+          echo "GST bundle ROOT=$ROOT PCDIR=$PCDIR LIBDIR=$LIBDIR PLUGDIR=$PLUGDIR"
+          echo "LD_LIBRARY_PATH=$LIBDIR:$LD_LIBRARY_PATH" >> "$GITHUB_ENV"
+          echo "PATH=$ROOT/bin:$LIBDIR:$PATH" >> "$GITHUB_ENV"
+          echo "GST_PLUGIN_PATH=$PLUGDIR" >> "$GITHUB_ENV"
+          echo "GST_PLUGIN_SYSTEM_PATH=$PLUGDIR" >> "$GITHUB_ENV"
+          echo "GST_REGISTRY=$RUNNER_TEMP/gst/registry.bin" >> "$GITHUB_ENV"
+      - name: Download built servoshell artifact
+        uses: actions/download-artifact@v4
+        with:
+          pattern: servoshell-linux-*
+          merge-multiple: true
+          run-id: ${{ inputs.build-run-id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: servoshell-bin
+      - name: Inspect servoshell
+        run: |
+          ls -lh servoshell-bin
+          chmod +x servoshell-bin/servoshell
+          ./servoshell-bin/servoshell --version
+          gst-inspect-1.0 --version | head -3
+          gst-inspect-1.0 vp8dec >/dev/null && echo "vp8dec: ok" || echo "vp8dec: MISSING"
+          gst-inspect-1.0 avdec_h264 >/dev/null && echo "avdec_h264: ok" || echo "avdec_h264: MISSING"
+          gst-inspect-1.0 opusdec >/dev/null && echo "opusdec: ok" || echo "opusdec: MISSING"
+          gst-inspect-1.0 avdec_aac >/dev/null && echo "avdec_aac: ok" || echo "avdec_aac: MISSING"
+      - name: Run MSE and YouTube smoke test
+        run: |
+          xvfb-run -a python3 tools/mse-smoke/run_smoke.py servoshell-bin/servoshell 2>&1 | tee smoke.log
+          echo "exit=${PIPESTATUS[0]}"
