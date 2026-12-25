@@ -34,6 +34,7 @@ env:
 
 jobs:
   linux:
+    if: ${{ inputs.job != 'gstmse' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 300
     steps:
@@ -131,8 +132,8 @@ jobs:
       - name: Build and test gstmse-rs (lib tests)
         working-directory: gstmse-rs-ref
         run: |
-          cargo test --lib --locked 2>&1 | tail -40
+          RUST_BACKTRACE=1 cargo test --lib --locked -- --test-threads=1
       - name: Build gstmse-rs example player
         working-directory: gstmse-rs-ref
         run: |
-          cargo build --example player --locked 2>&1 | tail -20
+          cargo build --example player --locked
