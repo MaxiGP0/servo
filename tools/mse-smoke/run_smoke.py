@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """MSE + YouTube smoke test for the prototype servoshell (run under xvfb-run in CI).
 
-Usage: python3 tools/mse-smoke/run_smoke.py <path-to-servoshell> [--skip-youtube]
+Usage: python3 -u tools/mse-smoke/run_smoke.py <path-to-servoshell> [--skip-youtube] [--no-userscripts]
 """
 import functools
 import http.server
 import json
 import os
 import shutil
+import signal
 import socketserver
 import subprocess
 import sys
@@ -20,9 +21,21 @@ import urllib.request
 WD_PORT = 7123
 HTTP_PORT = 8765
 WD = f"http://127.0.0.1:{WD_PORT}"
+WATCHDOG_SECONDS = int(os.environ.get("SMOKE_WATCHDOG", "600"))
+STAGE = "startup"
 
 
-def wd_req(method, path, data=None, timeout=90):
+def out(*args):
+    print(f"[{time.strftime('%H:%M:%S')}]", *args, flush=True)
+
+
+def set_stage(s):
+    global STAGE
+    STAGE = s
+    out("STAGE:", s)
+
+
+def wd_req(method, path, data=None, timeout=45):
     body = None if data is None else json.dumps(data).encode()
     req = urllib.request.Request(WD + path, data=body, method=method,
                                  headers={"Content-Type": "application/json"})
@@ -36,8 +49,6 @@ def wd_req(method, path, data=None, timeout=90):
 
 
 def start_http_server(directory):
-    handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=directory)
-
     class QuietHandler(http.server.SimpleHTTPRequestHandler):
         def __init__(self, *a, **kw):
             super().__init__(*a, directory=directory, **kw)
@@ -45,57 +56,73 @@ def start_http_server(directory):
         def log_message(self, fmt, *args):
             pass
 
+    socketserver.TCPServer.allow_reuse_address = True
     httpd = socketserver.TCPServer(("127.0.0.1", HTTP_PORT), QuietHandler)
     t = threading.Thread(target=httpd.serve_forever, daemon=True)
     t.start()
     return httpd
 
 
+def watchdog():
+    time.sleep(WATCHDOG_SECONDS)
+    out(f"WATCHDOG TIMEOUT after {WATCHDOG_SECONDS}s in stage: {STAGE}")
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os._exit(124)
+
+
 def main():
     if len(sys.argv) < 2:
-        print("usage: run_smoke.py <servoshell> [--skip-youtube]")
+        print("usage: run_smoke.py <servoshell> [--skip-youtube] [--no-userscripts]")
         return 2
     exe = os.path.abspath(sys.argv[1])
     skip_youtube = "--skip-youtube" in sys.argv
+    use_userscripts = "--no-userscripts" not in sys.argv
     here = os.path.dirname(os.path.abspath(__file__))
     log_path = os.environ.get("SMOKE_LOG", os.path.join(tempfile.gettempdir(), "mse-smoke-servoshell.log"))
     log = open(log_path, "w", encoding="utf-8", errors="replace")
     httpd = start_http_server(here)
     cfg = tempfile.mkdtemp(prefix="servo-mse-smoke-")
-    userscripts = os.path.join(here, "userscripts")
-    proc = subprocess.Popen(
-        [exe, "-z", f"--webdriver={WD_PORT}", "--enable-experimental-web-platform-features",
-         "--temporary-storage", f"--config-dir={cfg}", f"--userscripts={userscripts}"],
-        cwd=os.path.dirname(exe), stdout=log, stderr=subprocess.STDOUT,
-    )
+    args = [exe, "-z", f"--webdriver={WD_PORT}", "--enable-experimental-web-platform-features",
+            "--temporary-storage", f"--config-dir={cfg}"]
+    if use_userscripts:
+        args.append(f"--userscripts={os.path.join(here, 'userscripts')}")
+    proc = subprocess.Popen(args, cwd=os.path.dirname(exe), stdout=log, stderr=subprocess.STDOUT,
+                            start_new_session=True)
+    threading.Thread(target=watchdog, daemon=True).start()
     rc = 0
     try:
+        set_stage("waiting for webdriver")
         up = False
         for _ in range(90):
             if wd_req("GET", "/status", timeout=3).get("value", {}).get("ready"):
                 up = True
                 break
             if proc.poll() is not None:
-                print("servoshell exited early with code", proc.returncode)
+                out("servoshell exited early with code", proc.returncode)
                 break
             time.sleep(0.5)
-        print("webdriver up:", up)
+        out("webdriver up:", up)
         if not up:
-            rc = 1
-            return rc
+            return 1
         s = wd_req("POST", "/session", {"capabilities": {"alwaysMatch": {"browserName": "servo"}}})
         sid = s.get("value", {}).get("sessionId")
-        print("session:", sid)
+        out("session:", sid)
         if not sid:
-            print("session error:", s)
-            rc = 1
-            return rc
+            out("session error:", s)
+            return 1
+        wd_req("POST", f"/session/{sid}/timeouts",
+               {"pageLoad": 25000, "script": 25000, "implicit": 0})
 
-        def js(script, timeout=90):
+        def js(script, timeout=45):
             r = wd_req("POST", f"/session/{sid}/execute/sync", {"script": script, "args": []}, timeout=timeout)
+            if "transport_error" in r or "http_error" in r:
+                out("js error:", json.dumps(r)[:300])
+                return None
             return r.get("value", r)
 
         # 1) MSE API probe on about:blank
+        set_stage("mse api probe")
         api = js("""
             const types = [
               'video/mp4; codecs="avc1.42E01E"',
@@ -112,20 +139,21 @@ def main():
             }
             return { typeofMediaSource: typeof MediaSource, supported };
         """)
-        print("=== MSE API probe ===")
-        print(json.dumps(api, indent=2, ensure_ascii=False))
+        out("=== MSE API probe ===")
+        out(json.dumps(api, indent=2, ensure_ascii=False))
 
         # 2) Local MSE page with real segments
-        print("=== MSE local page ===")
-        nav = wd_req("POST", f"/session/{sid}/url", {"url": f"http://127.0.0.1:{HTTP_PORT}/index.html"}, timeout=90)
-        print("navigate:", json.dumps(nav)[:200])
+        set_stage("local mse page")
+        out("=== MSE local page ===")
+        nav = wd_req("POST", f"/session/{sid}/url", {"url": f"http://127.0.0.1:{HTTP_PORT}/index.html"}, timeout=45)
+        out("navigate:", json.dumps(nav)[:200])
         result = None
-        for _ in range(80):
+        for _ in range(50):
             time.sleep(0.5)
             result = js("return window.__result || null;")
             if isinstance(result, dict) and result.get("done"):
                 break
-        print(json.dumps(result, indent=2, ensure_ascii=False))
+        out(json.dumps(result, indent=2, ensure_ascii=False))
 
         # 3) YouTube probes
         if not skip_youtube:
@@ -156,15 +184,15 @@ def main():
                 ("nocookie-embed", "https://www.youtube-nocookie.com/embed/jNQXAC9IVRw"),
             ]
             for name, url in probes:
-                print(f"=== YouTube probe: {name} ({url}) ===")
-                js("window.__playState = null; window.__mseTrace = [];")
+                set_stage(f"youtube {name}")
+                out(f"=== YouTube probe: {name} ({url}) ===")
                 t0 = time.time()
-                nav = wd_req("POST", f"/session/{sid}/url", {"url": url}, timeout=120)
-                print(f"navigate ({time.time()-t0:.1f}s):", json.dumps(nav)[:200])
+                nav = wd_req("POST", f"/session/{sid}/url", {"url": url}, timeout=45)
+                out(f"navigate ({time.time()-t0:.1f}s):", json.dumps(nav)[:200])
                 time.sleep(8)
                 before = js(info_js)
-                print("--- before play ---")
-                print(json.dumps(before, indent=2, ensure_ascii=False))
+                out("--- before play ---")
+                out(json.dumps(before, indent=2, ensure_ascii=False))
                 js("""
                     const v = document.querySelector('video');
                     if (v) {
@@ -177,24 +205,24 @@ def main():
                 """)
                 time.sleep(8)
                 after = js(info_js)
-                print("--- after 8s of play() ---")
-                print(json.dumps(after, indent=2, ensure_ascii=False))
+                out("--- after 8s of play() ---")
+                out(json.dumps(after, indent=2, ensure_ascii=False))
 
             # Channel-first path: open a channel page, then click the first video link.
-            print("=== YouTube probe: channel-first (@jawed/videos) ===")
-            js("window.__playState = null; window.__mseTrace = [];")
-            nav = wd_req("POST", f"/session/{sid}/url", {"url": "https://www.youtube.com/@jawed/videos"}, timeout=120)
-            print("navigate:", json.dumps(nav)[:200])
+            set_stage("youtube channel-first")
+            out("=== YouTube probe: channel-first (@jawed/videos) ===")
+            nav = wd_req("POST", f"/session/{sid}/url", {"url": "https://www.youtube.com/@jawed/videos"}, timeout=45)
+            out("navigate:", json.dumps(nav)[:200])
             time.sleep(8)
             clicked = js("""
                 const a = document.querySelector('a[href*="/watch?v="]');
                 if (a) { const href = a.href; a.click(); return href; }
                 return null;
             """)
-            print("clicked link:", clicked)
+            out("clicked link:", clicked)
             time.sleep(10)
             after = js(info_js)
-            print(json.dumps(after, indent=2, ensure_ascii=False))
+            out(json.dumps(after, indent=2, ensure_ascii=False))
             js("""
                 const v = document.querySelector('video');
                 if (v) {
@@ -207,27 +235,37 @@ def main():
             """)
             time.sleep(8)
             after2 = js(info_js)
-            print("--- channel-first after 8s of play() ---")
-            print(json.dumps(after2, indent=2, ensure_ascii=False))
+            out("--- channel-first after 8s of play() ---")
+            out(json.dumps(after2, indent=2, ensure_ascii=False))
 
-        wd_req("DELETE", f"/session/{sid}")
+        set_stage("closing session")
+        wd_req("DELETE", f"/session/{sid}", timeout=20)
         return rc
     finally:
+        set_stage("cleanup")
         try:
-            proc.terminate()
-            proc.wait(timeout=5)
-        except Exception:
-            proc.kill()
+            if proc.poll() is None:
+                os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
+                try:
+                    proc.wait(timeout=5)
+                except Exception:
+                    os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+        except Exception as e:
+            out("cleanup kill error:", e)
         log.close()
-        httpd.shutdown()
+        try:
+            httpd.shutdown()
+        except Exception:
+            pass
         shutil.rmtree(cfg, ignore_errors=True)
         try:
             lines = open(log_path, encoding="utf-8", errors="replace").read().splitlines()
-            print("=== servoshell log tail ===")
+            out("=== servoshell log tail ===")
             for l in lines[-40:]:
-                print(l[:240])
+                out(l[:240])
         except Exception as e:
-            print("could not read servoshell log:", e)
+            out("could not read servoshell log:", e)
+        out("SMOKE SCRIPT DONE rc=", rc)
 
 
 if __name__ == "__main__":
