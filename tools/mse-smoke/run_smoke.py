@@ -137,12 +137,20 @@ class Browser:
             wd_req("DELETE", f"/session/{self.sid}", timeout=5)
         try:
             if self.proc.poll() is None:
-                os.killpg(os.getpgid(self.proc.pid), signal.SIGTERM)
-                try:
-                    self.proc.wait(timeout=4)
-                except Exception:
-                    os.killpg(os.getpgid(self.proc.pid), signal.SIGKILL)
-                    self.proc.wait(timeout=4)
+                if os.name == "nt":
+                    self.proc.terminate()
+                    try:
+                        self.proc.wait(timeout=5)
+                    except Exception:
+                        self.proc.kill()
+                        self.proc.wait(timeout=5)
+                else:
+                    os.killpg(os.getpgid(self.proc.pid), signal.SIGTERM)
+                    try:
+                        self.proc.wait(timeout=4)
+                    except Exception:
+                        os.killpg(os.getpgid(self.proc.pid), signal.SIGKILL)
+                        self.proc.wait(timeout=4)
         except Exception as e:
             out("cleanup kill error:", e)
         self.log.close()

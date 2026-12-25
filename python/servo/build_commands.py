@@ -358,17 +358,19 @@ def package_gstreamer_dlls(servo_exe_dir: str, target: BuildTarget) -> bool:
         print("Could not find GStreamer installation directory.")
         return False
 
-    missing = []
-    for gst_lib in windows_dlls():
-        try:
-            shutil.copy(path.join(gst_root, "bin", gst_lib), servo_exe_dir)
-        except Exception:
-            missing += [str(gst_lib)]
-
-    for gst_lib in missing:
-        print("ERROR: could not find required GStreamer DLL: " + gst_lib)
-    if missing:
+    # GStreamer 1.28 renamed several bundled support DLLs (FFmpeg, OpenSSL, etc.),
+    # so copy every runtime DLL from the GStreamer bin directory instead of relying
+    # on a version-specific hardcoded list.
+    gst_bin_path = path.join(gst_root, "bin")
+    if not os.path.exists(gst_bin_path):
+        print("ERROR: couldn't find gstreamer bin directory at " + gst_bin_path)
         return False
+    for gst_lib in sorted(os.listdir(gst_bin_path)):
+        if not gst_lib.lower().endswith(".dll"):
+            continue
+        source = path.join(gst_bin_path, gst_lib)
+        if os.path.isfile(source):
+            shutil.copy(source, servo_exe_dir)
 
     # Only copy a subset of the available plugins.
     gst_dlls = windows_plugins()
