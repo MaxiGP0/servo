@@ -18,6 +18,7 @@ on:
           - gstmse
           - check
           - mse-smoke
+          - fetch-win-gst
         default: smoke
       build-args:
         description: "Extra arguments for mach build (e.g. --features media-gstreamer-mse)"
@@ -278,3 +279,21 @@ jobs:
         run: |
           xvfb-run -a python3 -u tools/mse-smoke/run_smoke.py servoshell-bin/servoshell 2>&1 | tee smoke.log
           echo "exit=${PIPESTATUS[0]}"
+
+  fetch-win-gst:
+    if: ${{ inputs.job == 'fetch-win-gst' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Download GStreamer 1.28.3 Windows MSVC x86_64 installer
+        run: |
+          curl -L --fail --retry 5 --retry-all-errors --retry-delay 5 -o gst-win.exe \
+            "https://gstreamer.freedesktop.org/data/pkg/windows/1.28.3/msvc/gstreamer-1.0-msvc-x86_64-1.28.3.exe"
+          ls -l gst-win.exe
+          sha256sum gst-win.exe | tee gst-win.sha256
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: gstreamer-win-1.28.3
+          path: gst-win.exe
+          compression-level: 0
