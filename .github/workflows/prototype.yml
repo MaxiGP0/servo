@@ -18,12 +18,22 @@ on:
           - gstmse
           - check
         default: smoke
+      build-args:
+        description: "Extra arguments for mach build (e.g. --features media-gstreamer-mse)"
+        required: false
+        default: ""
+        type: string
+      gst-bundle:
+        description: "Use prebuilt GStreamer 1.28.3 bundle instead of system GStreamer"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
 
 concurrency:
-  group: prototype-${{ inputs.ref }}-${{ inputs.job }}
+  group: prototype-${{ github.run_id }}
   cancel-in-progress: false
 
 env:
@@ -78,6 +88,28 @@ jobs:
         run: |
           sudo apt-get update
           ./mach bootstrap --yes --skip-nextest --skip-lints
+      - name: Install GStreamer 1.28.3 bundle
+        if: ${{ inputs.gst-bundle }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/gst"
+          curl -L --fail --retry 3 -o "$RUNNER_TEMP/gst/gst.tar.xz" "https://people.freedesktop.org/~tsaunier/gstreamer/pkg/linux/1.28.3/gstreamer-1.0-linux-x86_64-1.28.3.tar.xz"
+          echo "03dbe9d7ba5ce9df8635e52260c7bf69f7031519834dad7fdf6a23aa71de2782  $RUNNER_TEMP/gst/gst.tar.xz" | sha256sum -c -
+          tar -xJf "$RUNNER_TEMP/gst/gst.tar.xz" -C "$RUNNER_TEMP/gst"
+          PC=$(find "$RUNNER_TEMP/gst" -name 'gstreamer-1.0.pc' | head -1)
+          PCDIR=$(dirname "$PC")
+          GST_H=$(find "$RUNNER_TEMP/gst" -path '*/gstreamer-1.0/gst/gst.h' | head -1)
+          ROOT=$(dirname "$(dirname "$(dirname "$(dirname "$GST_H")")")")
+          LIBDIR=$(dirname "$(find "$RUNNER_TEMP/gst" -name 'libgstreamer-1.0.so*' | head -1)")
+          PLUGDIR=$(dirname "$(find "$RUNNER_TEMP/gst" -name 'libgstcoreelements.so' | head -1)")
+          echo "GST bundle ROOT=$ROOT PCDIR=$PCDIR LIBDIR=$LIBDIR PLUGDIR=$PLUGDIR"
+          echo "PKG_CONFIG_PATH=$PCDIR" >> "$GITHUB_ENV"
+          echo "LD_LIBRARY_PATH=$LIBDIR:$LD_LIBRARY_PATH" >> "$GITHUB_ENV"
+          echo "PATH=$ROOT/bin:$LIBDIR:$PATH" >> "$GITHUB_ENV"
+          echo "GST_PLUGIN_PATH=$PLUGDIR" >> "$GITHUB_ENV"
+          echo "GST_PLUGIN_SYSTEM_PATH=$PLUGDIR" >> "$GITHUB_ENV"
+          echo "GST_REGISTRY=$RUNNER_TEMP/gst/registry.bin" >> "$GITHUB_ENV"
+          pkg-config --modversion gstreamer-1.0
+          ls "$PCDIR" | grep -i mse || echo "no mse .pc files"
       - name: Smoke check media crates
         if: ${{ inputs.job == 'smoke' }}
         run: |
@@ -91,7 +123,7 @@ jobs:
       - name: Build servoshell (dev)
         if: ${{ inputs.job == 'build' }}
         run: |
-          ./mach build --dev --locked -j 4
+          ./mach build --dev --locked -j 4 ${{ inputs.build-args }}
       - name: Inspect result
         if: ${{ inputs.job == 'build' }}
         run: |
