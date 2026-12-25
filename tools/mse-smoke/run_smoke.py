@@ -49,23 +49,33 @@ def wd_req(method, path, data=None, timeout=45):
 
 
 def start_http_server(directory):
-    class QuietHandler(http.server.SimpleHTTPRequestHandler):
+    class LoggingHandler(http.server.SimpleHTTPRequestHandler):
         def __init__(self, *a, **kw):
             super().__init__(*a, directory=directory, **kw)
 
         def log_message(self, fmt, *args):
-            pass
+            out("HTTP:", fmt % args)
 
-    socketserver.TCPServer.allow_reuse_address = True
-    httpd = socketserver.TCPServer(("127.0.0.1", HTTP_PORT), QuietHandler)
+    class Server(socketserver.ThreadingMixIn, socketserver.TCPServer):
+        allow_reuse_address = True
+        daemon_threads = True
+
+    httpd = Server(("127.0.0.1", HTTP_PORT), LoggingHandler)
     t = threading.Thread(target=httpd.serve_forever, daemon=True)
     t.start()
     return httpd
 
 
-def watchdog():
+def watchdog(log_path):
     time.sleep(WATCHDOG_SECONDS)
     out(f"WATCHDOG TIMEOUT after {WATCHDOG_SECONDS}s in stage: {STAGE}")
+    try:
+        lines = open(log_path, encoding="utf-8", errors="replace").read().splitlines()
+        out("=== servoshell log tail (watchdog) ===")
+        for l in lines[-60:]:
+            out(l[:240])
+    except Exception as e:
+        out("watchdog could not read servoshell log:", e)
     sys.stdout.flush()
     sys.stderr.flush()
     os._exit(124)
@@ -89,7 +99,7 @@ def main():
         args.append(f"--userscripts={os.path.join(here, 'userscripts')}")
     proc = subprocess.Popen(args, cwd=os.path.dirname(exe), stdout=log, stderr=subprocess.STDOUT,
                             start_new_session=True)
-    threading.Thread(target=watchdog, daemon=True).start()
+    threading.Thread(target=watchdog, args=(log_path,), daemon=True).start()
     rc = 0
     try:
         set_stage("waiting for webdriver")
@@ -115,7 +125,7 @@ def main():
         # the desired values (script=30000, pageLoad=300000, implicit=0) and calling it
         # made the MSE local page navigate hang in this prototype Servo build.
 
-        def js(script, timeout=45):
+        def js(script, timeout=20):
             r = wd_req("POST", f"/session/{sid}/execute/sync", {"script": script, "args": []}, timeout=timeout)
             if "transport_error" in r or "http_error" in r:
                 out("js error:", json.dumps(r)[:300])
@@ -147,12 +157,13 @@ def main():
         set_stage("local mse page")
         out("=== MSE local page ===")
         t0 = time.time()
-        nav = wd_req("POST", f"/session/{sid}/url", {"url": f"http://127.0.0.1:{HTTP_PORT}/index.html"}, timeout=45)
+        nav = wd_req("POST", f"/session/{sid}/url", {"url": f"http://127.0.0.1:{HTTP_PORT}/index.html"}, timeout=20)
         out(f"navigate ({time.time()-t0:.1f}s):", json.dumps(nav)[:200])
         result = None
-        for _ in range(50):
+        deadline = time.time() + 40
+        while time.time() < deadline:
             time.sleep(0.5)
-            result = js("return window.__result || null;")
+            result = js("return window.__result || null;", timeout=20)
             if isinstance(result, dict) and result.get("done"):
                 break
         out(json.dumps(result, indent=2, ensure_ascii=False))
