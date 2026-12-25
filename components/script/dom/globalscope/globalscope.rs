@@ -1805,7 +1805,7 @@ impl GlobalScope {
     pub(crate) fn media_source_object_url(&self, url: &ServoUrl) -> Option<DomRoot<MediaSource>> {
         let id = parse_blob_url(url).ok()?;
         let object_urls = self.media_source_object_urls.borrow();
-        object_urls.get(&id).map(DomRoot::from_ref)
+        object_urls.get(&id).map(|source| DomRoot::from_ref(&**source))
     }
 
     /// Removes the `MediaSource` associated with the given object URL identifier.
