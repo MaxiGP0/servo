@@ -50,7 +50,7 @@ env:
 
 jobs:
   linux:
-    if: ${{ inputs.job != 'gstmse' }}
+    if: ${{ inputs.job != 'gstmse' && inputs.job != 'mse-smoke' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 300
     steps:
@@ -223,7 +223,7 @@ jobs:
   mse-smoke:
     if: ${{ inputs.job == 'mse-smoke' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 20
     steps:
       - name: Checkout smoke tools
         uses: actions/checkout@v4
@@ -276,5 +276,5 @@ jobs:
           gst-inspect-1.0 avdec_aac >/dev/null && echo "avdec_aac: ok" || echo "avdec_aac: MISSING"
       - name: Run MSE and YouTube smoke test
         run: |
-          xvfb-run -a python3 tools/mse-smoke/run_smoke.py servoshell-bin/servoshell 2>&1 | tee smoke.log
+          xvfb-run -a python3 -u tools/mse-smoke/run_smoke.py servoshell-bin/servoshell 2>&1 | tee smoke.log
           echo "exit=${PIPESTATUS[0]}"
