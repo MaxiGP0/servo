@@ -110,24 +110,54 @@ jobs:
     if: ${{ inputs.job == 'gstmse' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
+    env:
+      GST_BUNDLE_URL: https://people.freedesktop.org/~tsaunier/gstreamer/pkg/linux/1.28.3/gstreamer-1.0-linux-x86_64-1.28.3.tar.xz
+      GST_BUNDLE_SHA256: 03dbe9d7ba5ce9df8635e52260c7bf69f7031519834dad7fdf6a23aa71de2782
     steps:
-      - name: Install GStreamer dev and plugins (Ubuntu 24.04, GStreamer 1.24)
+      - name: Install system build dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential pkg-config git ca-certificates \
-            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
-            gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
-            gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly gstreamer1.0-libav
+            build-essential pkg-config git ca-certificates curl xz-utils \
+            libgl1-mesa-dev libegl1-mesa-dev libgles2-mesa-dev libx11-dev libxext-dev \
+            libxi-dev libxfixes-dev libxrandr-dev libxrender-dev libxcomposite-dev \
+            libxdamage-dev libxcb1-dev libxcb-shm0-dev libxkbcommon-dev libdrm-dev \
+            libgbm-dev libudev-dev libvulkan-dev
       - name: Install Rust 1.99.1
         run: |
           rustup toolchain install 1.99.1 --profile minimal
           rustup default 1.99.1
       - name: Clone gstmse-rs
         run: git clone --depth 1 https://gitlab.freedesktop.org/slomo/gstmse-rs.git gstmse-rs-ref
+      - name: Download GStreamer 1.28.3 bundle
+        run: |
+          mkdir -p "$RUNNER_TEMP/gst"
+          curl -L --fail --retry 3 -o "$RUNNER_TEMP/gst/gst.tar.xz" "$GST_BUNDLE_URL"
+          echo "$GST_BUNDLE_SHA256  $RUNNER_TEMP/gst/gst.tar.xz" | sha256sum -c -
+          tar -xJf "$RUNNER_TEMP/gst/gst.tar.xz" -C "$RUNNER_TEMP/gst"
+          find "$RUNNER_TEMP/gst" -maxdepth 4 -type d | head -40
+      - name: Configure GStreamer 1.28.3 environment
+        run: |
+          PC=$(find "$RUNNER_TEMP/gst" -name 'gstreamer-1.0.pc' | head -1)
+          echo "pc file: $PC"
+          PCDIR=$(dirname "$PC")
+          GST_H=$(find "$RUNNER_TEMP/gst" -path '*/gstreamer-1.0/gst/gst.h' | head -1)
+          ROOT=$(dirname "$(dirname "$(dirname "$(dirname "$GST_H")")")")
+          LIBDIR=$(dirname "$(find "$RUNNER_TEMP/gst" -name 'libgstreamer-1.0.so*' | head -1)")
+          PLUGDIR=$(dirname "$(find "$RUNNER_TEMP/gst" -name 'libgstcoreelements.so' | head -1)")
+          echo "ROOT=$ROOT PCDIR=$PCDIR LIBDIR=$LIBDIR PLUGDIR=$PLUGDIR"
+          echo "GST_BUNDLE_ROOT=$ROOT" >> "$GITHUB_ENV"
+          echo "PKG_CONFIG_PATH=$PCDIR" >> "$GITHUB_ENV"
+          echo "LD_LIBRARY_PATH=$LIBDIR:$LD_LIBRARY_PATH" >> "$GITHUB_ENV"
+          echo "PATH=$ROOT/bin:$LIBDIR:$PATH" >> "$GITHUB_ENV"
+          echo "GST_PLUGIN_PATH=$PLUGDIR" >> "$GITHUB_ENV"
+          echo "GST_PLUGIN_SYSTEM_PATH=$PLUGDIR" >> "$GITHUB_ENV"
+          echo "GST_REGISTRY=$RUNNER_TEMP/gst/registry.bin" >> "$GITHUB_ENV"
+          head -12 "$PC"
       - name: Check GStreamer version
         run: |
           pkg-config --modversion gstreamer-1.0
+          ls "$PKG_CONFIG_PATH" | grep -i mse || echo "no mse .pc files"
           gst-inspect-1.0 --version | head -3
       - name: Build and test gstmse-rs (lib tests)
         working-directory: gstmse-rs-ref
