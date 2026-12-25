@@ -26,6 +26,7 @@ use crate::dom::bindings::str::DOMString;
 use crate::dom::eventtarget::EventTarget;
 use crate::dom::mse::dom_error;
 use crate::dom::mse::mediasource::MediaSource;
+use crate::dom::timeranges::{TimeRanges, TimeRangesContainer};
 use crate::dom::window::Window;
 
 #[derive(Clone, Copy, JSTraceable, MallocSizeOf, PartialEq)]
@@ -160,6 +161,15 @@ impl SourceBufferMethods<crate::DomTypeHolder> for SourceBuffer {
     /// <https://w3c.github.io/media-source/#dom-sourcebuffer-updating>
     fn Updating(&self) -> bool {
         self.updating.get().is_some()
+    }
+
+    /// <https://w3c.github.io/media-source/#dom-sourcebuffer-buffered>
+    fn Buffered(&self, cx: &mut JSContext) -> DomRoot<TimeRanges> {
+        let mut container = TimeRangesContainer::default();
+        for range in self.backend.buffered() {
+            let _ = container.add(range.start, range.end);
+        }
+        TimeRanges::new(cx, self.global().as_window(), container)
     }
 
     /// <https://w3c.github.io/media-source/#dom-sourcebuffer-timestampoffset>

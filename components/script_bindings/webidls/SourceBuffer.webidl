@@ -13,7 +13,7 @@ enum AppendMode {
 interface SourceBuffer : EventTarget {
   [SetterThrows] attribute AppendMode mode;
   readonly attribute boolean updating;
-  // readonly attribute TimeRanges buffered;
+  readonly attribute TimeRanges buffered;
   [SetterThrows] attribute double timestampOffset;
   // readonly attribute AudioTrackList audioTracks;
   // readonly attribute VideoTrackList videoTracks;

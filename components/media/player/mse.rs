@@ -60,6 +60,11 @@ pub trait SourceBuffer: Send + MallocSizeOf {
     fn change_type(&self, mime: &str) -> Result<(), MseError>;
     fn remove(&self, start: f64, end: f64) -> Result<(), MseError>;
 
+    /// Returns the time ranges currently buffered by this source buffer, in seconds.
+    fn buffered(&self) -> Vec<std::ops::Range<f64>> {
+        Vec::new()
+    }
+
     fn on_append_end(&self, callback: AppendEndCallback);
 
     fn as_any(&self) -> &dyn Any;

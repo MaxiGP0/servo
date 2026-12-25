@@ -35,7 +35,7 @@ use js::rust::{
     HandleValue, MutableHandleValue, ParentRuntime, get_object_class, transform_str_to_source_text,
 };
 use js::{JSCLASS_IS_DOMJSCLASS, JSCLASS_IS_GLOBAL};
-use net_traits::blob_url_store::BlobBuf;
+use net_traits::blob_url_store::{BlobBuf, parse_blob_url};
 use net_traits::filemanager_thread::{
     FileManagerResult, FileManagerThreadMsg, ReadFileProgress, RelativePos,
 };
@@ -126,6 +126,7 @@ use crate::dom::globalscope::listeners::{
 };
 use crate::dom::idbfactory::IDBFactory;
 use crate::dom::messageport::MessagePort;
+use crate::dom::mse::mediasource::MediaSource;
 use crate::dom::paintworkletglobalscope::PaintWorkletGlobalScope;
 use crate::dom::performance::performance::Performance;
 use crate::dom::performance::performanceentry::EntryType;
@@ -186,6 +187,9 @@ pub(crate) struct GlobalScope {
 
     /// The blobs managed by this global, if any.
     blob_state: DomRefCell<HashMapTracedValues<BlobId, BlobInfo, FxBuildHasher>>,
+
+    /// MediaSource objects associated with object URLs created via `URL.createObjectURL()`.
+    media_source_object_urls: DomRefCell<HashMapTracedValues<Uuid, Dom<MediaSource>, FxBuildHasher>>,
 
     /// <https://w3c.github.io/ServiceWorker/#environment-settings-object-service-worker-registration-object-map>
     registration_map: DomRefCell<
@@ -439,6 +443,7 @@ impl GlobalScope {
             broadcast_channel_state: DomRefCell::new(BroadcastChannelState::UnManaged),
             constellation_interest_counts: Default::default(),
             blob_state: Default::default(),
+            media_source_object_urls: DomRefCell::new(HashMapTracedValues::new_fx()),
             eventtarget: EventTarget::new_inherited(),
             registration_map: DomRefCell::new(HashMapTracedValues::new_fx()),
             indexeddb: Default::default(),
@@ -1785,6 +1790,28 @@ impl GlobalScope {
                 },
             },
         }
+    }
+
+    /// Associates `media_source` with a freshly generated object URL identifier and returns it.
+    pub(crate) fn register_media_source_object_url(&self, media_source: &MediaSource) -> Uuid {
+        let id = Uuid::new_v4();
+        self.media_source_object_urls
+            .borrow_mut()
+            .insert(id, Dom::from_ref(media_source));
+        id
+    }
+
+    /// Returns the `MediaSource` associated with the given object URL, if any.
+    pub(crate) fn media_source_object_url(&self, url: &ServoUrl) -> Option<DomRoot<MediaSource>> {
+        let id = parse_blob_url(url).ok()?;
+        let object_urls = self.media_source_object_urls.borrow();
+        object_urls.get(&id).map(DomRoot::from_ref)
+    }
+
+    /// Removes the `MediaSource` associated with the given object URL identifier.
+    /// Returns whether an entry was removed.
+    pub(crate) fn remove_media_source_object_url(&self, id: Uuid) -> bool {
+        self.media_source_object_urls.borrow_mut().remove(&id).is_some()
     }
 
     pub(crate) fn get_blob_url_id(&self, blob_id: &BlobId) -> Uuid {

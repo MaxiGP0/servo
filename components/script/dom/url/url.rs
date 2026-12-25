@@ -22,6 +22,7 @@ use url::Url;
 use uuid::Uuid;
 
 use crate::dom::bindings::codegen::Bindings::URLBinding::URLMethods;
+use crate::dom::bindings::codegen::UnionTypes::BlobOrMediaSource;
 use crate::dom::bindings::error::{Error, ErrorResult, Fallible};
 use crate::dom::bindings::reflector::DomGlobal;
 use crate::dom::bindings::root::{DomRoot, MutNullableDom};
@@ -193,12 +194,18 @@ impl URLMethods<crate::DomTypeHolder> for URL {
     }
 
     /// <https://w3c.github.io/FileAPI/#dfn-createObjectURL>
-    fn CreateObjectURL(global: &GlobalScope, blob: &Blob) -> DOMString {
+    /// <https://w3c.github.io/media-source/#dom-url-createobjecturl>
+    fn CreateObjectURL(global: &GlobalScope, obj: BlobOrMediaSource) -> DOMString {
         // XXX: Second field is an unicode-serialized Origin, it is a temporary workaround
         //      and should not be trusted. See issue https://github.com/servo/servo/issues/11722
         let origin = global.origin();
 
-        let id = blob.get_blob_url_id();
+        let id = match obj {
+            BlobOrMediaSource::Blob(blob) => blob.get_blob_url_id(),
+            BlobOrMediaSource::MediaSource(media_source) => {
+                global.register_media_source_object_url(&media_source)
+            },
+        };
 
         DOMString::from(URL::unicode_serialization_blob_url(origin.immutable(), &id))
     }
@@ -214,6 +221,11 @@ impl URLMethods<crate::DomTypeHolder> for URL {
             url.fragment().is_none() &&
             let Ok(id) = parse_blob_url(&url)
         {
+            // MediaSource object URLs are tracked by the global scope, not by the file manager.
+            if global.remove_media_source_object_url(id) {
+                return;
+            }
+
             let resource_threads = global.resource_threads();
             let (tx, rx) = generic_channel::channel(global.time_profiler_chan().clone()).unwrap();
             let msg = FileManagerThreadMsg::RevokeBlobURL(id, origin, tx);

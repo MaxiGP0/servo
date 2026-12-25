@@ -1646,6 +1646,25 @@ impl HTMLMediaElement {
         // Step 5. Run the appropriate steps from the following list:
         match resource {
             Resource::Url(url) => {
+                // If this URL was created from a `MediaSource` object by `URL.createObjectURL()`,
+                // attach the `MediaSource` to the player instead of fetching the URL.
+                if let Some(media_source) = self.global().media_source_object_url(&url) {
+                    *self.blob_url.borrow_mut() = Some(url);
+                    if self
+                        .player
+                        .borrow()
+                        .as_ref()
+                        .unwrap()
+                        .lock()
+                        .unwrap()
+                        .attach_media_source(media_source.backend())
+                        .is_err()
+                    {
+                        self.resource_selection_algorithm_failure_steps(cx);
+                    }
+                    return;
+                }
+
                 // Step 5.remote.1. Optionally, run the following substeps. This is the expected
                 // behavior if the user agent intends to not attempt to fetch the resource until the
                 // user requests it explicitly (e.g. as a way to implement the preload attribute's
@@ -2272,7 +2291,13 @@ impl HTMLMediaElement {
                     return Err(());
                 }
             },
-            _ => StreamType::Seekable,
+            Resource::Url(ref url) => {
+                if self.global().media_source_object_url(url).is_some() {
+                    StreamType::MediaSource
+                } else {
+                    StreamType::Seekable
+                }
+            },
         };
 
         let window = self.owner_window();
