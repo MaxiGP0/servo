@@ -92,7 +92,7 @@ jobs:
         if: ${{ inputs.gst-bundle }}
         run: |
           mkdir -p "$RUNNER_TEMP/gst"
-          curl -L --fail --retry 3 -o "$RUNNER_TEMP/gst/gst.tar.xz" "https://people.freedesktop.org/~tsaunier/gstreamer/pkg/linux/1.28.3/gstreamer-1.0-linux-x86_64-1.28.3.tar.xz"
+          curl -L --fail --retry 3 -o "$RUNNER_TEMP/gst/gst.tar.xz" "https://github.com/MaxiGP0/servo/releases/download/gst-bundle-1.28.3/gstreamer-1.0-linux-x86_64-1.28.3.tar.xz"
           echo "03dbe9d7ba5ce9df8635e52260c7bf69f7031519834dad7fdf6a23aa71de2782  $RUNNER_TEMP/gst/gst.tar.xz" | sha256sum -c -
           tar -xJf "$RUNNER_TEMP/gst/gst.tar.xz" -C "$RUNNER_TEMP/gst"
           PC=$(find "$RUNNER_TEMP/gst" -name 'gstreamer-1.0.pc' | head -1)
@@ -143,7 +143,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
-      GST_BUNDLE_URL: https://people.freedesktop.org/~tsaunier/gstreamer/pkg/linux/1.28.3/gstreamer-1.0-linux-x86_64-1.28.3.tar.xz
+      GST_BUNDLE_URL: https://github.com/MaxiGP0/servo/releases/download/gst-bundle-1.28.3/gstreamer-1.0-linux-x86_64-1.28.3.tar.xz
       GST_BUNDLE_SHA256: 03dbe9d7ba5ce9df8635e52260c7bf69f7031519834dad7fdf6a23aa71de2782
     steps:
       - name: Install system build dependencies
