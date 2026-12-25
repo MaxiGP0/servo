@@ -110,6 +110,16 @@ jobs:
           echo "GST_REGISTRY=$RUNNER_TEMP/gst/registry.bin" >> "$GITHUB_ENV"
           pkg-config --modversion gstreamer-1.0
           ls "$PCDIR" | grep -i mse || echo "no mse .pc files"
+      - name: Remove system GStreamer packages (bundle mode)
+        if: ${{ inputs.gst-bundle }}
+        run: |
+          sudo apt-get remove -y 'libgstreamer.*-dev' 'libgst.*-dev' 'gstreamer1.0-.*' || true
+          sudo apt-get autoremove -y || true
+          if ls /usr/lib/x86_64-linux-gnu/libgstreamer-1.0.so >/dev/null 2>&1; then
+            echo "system libgstreamer dev still present, removing symlinks"
+            sudo rm -f /usr/lib/x86_64-linux-gnu/libgstreamer-1.0.so /usr/lib/x86_64-linux-gnu/libgst*-1.0.so
+          fi
+          pkg-config --modversion gstreamer-1.0
       - name: Smoke check media crates
         if: ${{ inputs.job == 'smoke' }}
         run: |
