@@ -1,0 +1,153 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>MSE smoke</title>
+<video id="v" muted playsinline width="320" height="180"></video>
+<pre id="out">starting</pre>
+<script>
+window.__result = { log: [], scenarios: [], chosen: null, events: [], video: null, error: null, done: false };
+const R = window.__result;
+function log(m) {
+  R.log.push(m);
+  document.getElementById('out').textContent = R.log.join('\n');
+}
+const SCENARIOS = [
+  {
+    name: 'mp4-avc-aac',
+    buffers: [
+      { mime: 'video/mp4; codecs="avc1.42E01E"', files: ['segments/video_init.mp4', 'segments/video_1.mp4', 'segments/video_2.mp4', 'segments/video_3.mp4'] },
+      { mime: 'audio/mp4; codecs="mp4a.40.2"', files: ['segments/audio_init.mp4', 'segments/audio_1.mp4', 'segments/audio_2.mp4', 'segments/audio_3.mp4'] },
+    ],
+  },
+  {
+    name: 'mp4-video-only',
+    buffers: [
+      { mime: 'video/mp4; codecs="avc1.42E01E"', files: ['segments/video_init.mp4', 'segments/video_1.mp4', 'segments/video_2.mp4', 'segments/video_3.mp4'] },
+    ],
+  },
+  {
+    name: 'webm-vp8-vorbis',
+    buffers: [
+      { mime: 'video/webm; codecs="vp8,vorbis"', files: ['segments/vp8_init.webm', 'segments/vp8_1.webm', 'segments/vp8_2.webm'] },
+    ],
+  },
+  {
+    name: 'webm-opus',
+    buffers: [
+      { mime: 'audio/webm; codecs="opus"', files: ['segments/opus_init.webm', 'segments/opus_1.webm'] },
+    ],
+  },
+];
+
+async function fetchBuf(u) {
+  const r = await fetch(u);
+  if (!r.ok) throw new Error('fetch ' + u + ' status ' + r.status);
+  return await r.arrayBuffer();
+}
+
+function waitEvent(target, name, timeout = 8000) {
+  return new Promise((res, rej) => {
+    const t = setTimeout(() => { cleanup(); rej(new Error('timeout waiting for ' + name)); }, timeout);
+    function h(e) { cleanup(); res(e); }
+    function cleanup() { clearTimeout(t); target.removeEventListener(name, h); }
+    target.addEventListener(name, h);
+  });
+}
+
+async function run() {
+  const v = document.getElementById('v');
+  R.supported = SCENARIOS.map(s => ({ name: s.name, ok: s.buffers.every(b => MediaSource.isTypeSupported(b.mime)) }));
+  log('isTypeSupported: ' + JSON.stringify(R.supported));
+  const sc = SCENARIOS.find(s => s.buffers.every(b => MediaSource.isTypeSupported(b.mime)));
+  if (!sc) {
+    R.error = 'no supported scenario';
+    log(R.error);
+    R.done = true;
+    return;
+  }
+  R.chosen = sc.name;
+  log('chosen: ' + sc.name);
+
+  const ms = new MediaSource();
+  R.msReadyAtCreation = ms.readyState;
+  R.events.push('sourceopen:' + ms.readyState);
+  for (const ev of ['sourceopen', 'sourceended', 'sourceclose']) {
+    ms.addEventListener(ev, () => R.events.push(ev));
+  }
+  const opened = waitEvent(ms, 'sourceopen', 10000);
+  let url;
+  try {
+    url = URL.createObjectURL(ms);
+    R.objectUrl = url;
+    log('objectURL: ' + url);
+  } catch (e) {
+    R.error = 'createObjectURL failed: ' + e;
+    log(R.error);
+    R.done = true;
+    return;
+  }
+  v.src = url;
+  await opened;
+  log('sourceopen fired, readyState=' + ms.readyState);
+  R.msReadyAfterOpen = ms.readyState;
+
+  const sbs = [];
+  for (const b of sc.buffers) {
+    const sb = ms.addSourceBuffer(b.mime);
+    sb.addEventListener('updateend', () => R.events.push('updateend'));
+    sb.addEventListener('error', () => R.events.push('sb-error'));
+    sbs.push({ sb, b });
+  }
+  R.sourceBuffersCount = ms.sourceBuffers.length;
+  R.activeSourceBuffersCount = ms.activeSourceBuffers.length;
+
+  for (const { sb, b } of sbs) {
+    for (const f of b.files) {
+      const buf = await fetchBuf(f);
+      const ended = waitEvent(sb, 'updateend', 10000);
+      sb.appendBuffer(buf);
+      await ended;
+      log('appended ' + f + ' bytes=' + buf.byteLength);
+    }
+  }
+  R.buffered = sbs.map(({ sb, b }) => ({
+    mime: b.mime,
+    ranges: Array.from({ length: sb.buffered.length }, (_, i) => [sb.buffered.start(i), sb.buffered.end(i)]),
+  }));
+  try {
+    ms.endOfStream();
+    R.endOfStreamCalled = true;
+    log('endOfStream called');
+  } catch (e) {
+    R.endOfStreamError = String(e);
+    log('endOfStream error: ' + e);
+  }
+  try {
+    await v.play();
+    R.playResolved = true;
+    log('play() resolved');
+  } catch (e) {
+    R.playError = String(e);
+    log('play() rejected: ' + e);
+  }
+  await new Promise(r => setTimeout(r, 2500));
+  R.video = {
+    readyState: v.readyState,
+    networkState: v.networkState,
+    currentTime: v.currentTime,
+    duration: v.duration,
+    paused: v.paused,
+    videoWidth: v.videoWidth,
+    videoHeight: v.videoHeight,
+    error: v.error ? { code: v.error.code, message: v.error.message } : null,
+  };
+  R.msReadyAfterPlay = ms.readyState;
+  log('video: ' + JSON.stringify(R.video));
+  R.done = true;
+}
+
+run().catch(e => {
+  R.error = String((e && e.stack) || e);
+  log('ERROR: ' + R.error);
+  R.done = true;
+});
+</script>
