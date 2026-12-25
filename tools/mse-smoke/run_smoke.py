@@ -111,10 +111,9 @@ def main():
         if not sid:
             out("session error:", s)
             return 1
-        # Keep the default pageLoad timeout: a short one makes media pages that delay
-        # the document load event fail with "Load timed out".
-        out("timeouts:", json.dumps(wd_req("POST", f"/session/{sid}/timeouts",
-                                           {"script": 30000, "implicit": 0}))[:200])
+        # Do not call POST /session/{sid}/timeouts: the default timeouts already match
+        # the desired values (script=30000, pageLoad=300000, implicit=0) and calling it
+        # made the MSE local page navigate hang in this prototype Servo build.
 
         def js(script, timeout=45):
             r = wd_req("POST", f"/session/{sid}/execute/sync", {"script": script, "args": []}, timeout=timeout)
