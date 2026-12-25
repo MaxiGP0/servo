@@ -1,0 +1,99 @@
+name: Prototype Build
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Git ref in MaxiGP0/servo to build"
+        required: true
+        default: "main"
+        type: string
+      job:
+        description: "What to run"
+        required: true
+        type: choice
+        options:
+          - smoke
+          - build
+        default: smoke
+
+permissions:
+  contents: read
+
+concurrency:
+  group: prototype-${{ inputs.ref }}-${{ inputs.job }}
+  cancel-in-progress: false
+
+env:
+  RUST_BACKTRACE: "1"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_INCREMENTAL: "0"
+  CARGO_TERM_COLOR: always
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 1
+      - name: Free disk space
+        uses: jlumbroso/free-disk-space@main
+        with:
+          tool-cache: true
+          android: true
+          dotnet: true
+          haskell: true
+          large-packages: true
+          docker-images: true
+          swap-storage: true
+      - name: Show disk space
+        run: df -h /
+      - name: Setup Python
+        uses: actions/setup-python@v6
+        with:
+          python-version-file: ".python-version"
+      - name: Install uv
+        uses: astral-sh/setup-uv@v8.1.0
+        with:
+          version: "0.11.16"
+      - name: Install LLVM and Clang
+        uses: KyleMayes/install-llvm-action@v2
+        with:
+          version: "20.1"
+          directory: ${{ runner.temp }}/llvm
+      - name: Set LIBCLANG_PATH
+        run: echo "LIBCLANG_PATH=${LLVM_PATH}/lib" >> "$GITHUB_ENV"
+      - name: Install cargo-binstall
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-binstall
+      - name: Bootstrap Servo
+        run: |
+          sudo apt-get update
+          ./mach bootstrap --yes --skip-nextest --skip-lints
+      - name: Smoke check media crates
+        if: ${{ inputs.job == 'smoke' }}
+        run: |
+          df -h /
+          cargo check --locked -p servo-media-player -p servo-media-gstreamer
+      - name: Build servoshell (dev)
+        if: ${{ inputs.job == 'build' }}
+        run: |
+          ./mach build --dev --locked -j 4
+      - name: Inspect result
+        if: ${{ inputs.job == 'build' }}
+        run: |
+          ls -lh target/debug/servoshell
+          df -h /
+      - name: Upload servoshell
+        if: ${{ inputs.job == 'build' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: servoshell-linux-${{ github.sha }}
+          path: target/debug/servoshell
+          if-no-files-found: error
+          compression-level: 0
