@@ -120,15 +120,22 @@ def main():
         clicked = js(sid, """const a = document.querySelector('a[href*="/watch?v="]'); if (a) { const h = a.href; a.click(); return h; } return null;""")
         out("clicked video link:", clicked)
         time.sleep(10)
-        time.sleep(5)
         out("--- watch page before any click ---")
-        out(json.dumps(js(sid, INFO_JS), indent=1, ensure_ascii=False))
-        for sel in ["button.ytp-play-button", ".ytp-large-play-button"]:
-            if click_selector(sid, sel):
-                time.sleep(8)
-                out(f"--- after clicking {sel} (8s) ---")
-                out(json.dumps(js(sid, INFO_JS), indent=1, ensure_ascii=False))
-                break
+        state = js(sid, INFO_JS)
+        out(json.dumps(state, indent=1, ensure_ascii=False))
+        video = state.get("video") if isinstance(state, dict) else None
+        playing = isinstance(video, dict) and video.get("paused") is False and (video.get("currentTime") or 0) > 0
+        if playing:
+            time.sleep(6)
+            out("--- after 6s of playback (no click) ---")
+            out(json.dumps(js(sid, INFO_JS), indent=1, ensure_ascii=False))
+        else:
+            for sel in ["button.ytp-play-button", ".ytp-large-play-button"]:
+                if click_selector(sid, sel):
+                    time.sleep(8)
+                    out(f"--- after clicking {sel} (8s) ---")
+                    out(json.dumps(js(sid, INFO_JS), indent=1, ensure_ascii=False))
+                    break
     finally:
         if sid:
             wd("DELETE", f"/session/{sid}", timeout=5)
