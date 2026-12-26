@@ -28,6 +28,14 @@
         try {
           var sb = origAddSourceBuffer.apply(this, arguments);
           push('addSourceBuffer ok, readyState=' + this.readyState);
+          try {
+            var shortType = String(type).slice(0, 14);
+            ['updatestart', 'update', 'updateend', 'error', 'abort'].forEach(function (ev) {
+              sb.addEventListener(ev, function () {
+                push('sb[' + shortType + '] ' + ev + ' updating=' + sb.updating + ' ranges=' + (sb.buffered ? sb.buffered.length : '?'));
+              });
+            });
+          } catch (e2) {}
           return sb;
         } catch (e) {
           push('addSourceBuffer threw: ' + e);
@@ -48,6 +56,22 @@
           }
         };
       }
+    }
+    if (typeof SourceBuffer !== 'undefined' && SourceBuffer.prototype.appendBuffer) {
+      var origAppendBuffer = SourceBuffer.prototype.appendBuffer;
+      SourceBuffer.prototype.appendBuffer = function (data) {
+        var len = -1;
+        try { len = data.byteLength; } catch (e) {}
+        push('appendBuffer(' + len + ' bytes)');
+        try {
+          var rr = origAppendBuffer.apply(this, arguments);
+          push('appendBuffer returned ok');
+          return rr;
+        } catch (e) {
+          push('appendBuffer threw: ' + e);
+          throw e;
+        }
+      };
     }
     if (typeof HTMLMediaElement !== 'undefined' && HTMLMediaElement.prototype.play) {
       var origPlay = HTMLMediaElement.prototype.play;

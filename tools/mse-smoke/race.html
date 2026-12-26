@@ -1,0 +1,127 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>MSE race repro</title>
+<video id="v" muted playsinline width="320" height="180"></video>
+<pre id="out">starting</pre>
+<script>
+const params = new URLSearchParams(location.search);
+const mode = params.get('mode') || 'concurrent';
+const WITH_VIDEO = params.get('video') !== '0';
+const WITH_AUDIO = params.get('audio') !== '0';
+const DO_EOS = params.get('eos') !== '0';
+const PRE_WAIT = +(params.get('wait') || 0);
+const DELAY = +(params.get('delay') || 0);
+window.__result = { mode, log: [], done: false, error: null, video: null, trace: [] };
+const R = window.__result;
+function log(m) { R.log.push(m); document.getElementById('out').textContent = R.log.join('\n'); }
+function waitEvent(t, name, timeout = 8000) {
+  return new Promise((res, rej) => {
+    const to = setTimeout(() => { cleanup(); rej(new Error('timeout ' + name)); }, timeout);
+    function h(e) { cleanup(); res(e); }
+    function cleanup() { clearTimeout(to); t.removeEventListener(name, h); }
+    t.addEventListener(name, h);
+  });
+}
+async function fetchBuf(u) {
+  const r = await fetch(u);
+  if (!r.ok) throw new Error('fetch ' + u + ' ' + r.status);
+  return await r.arrayBuffer();
+}
+async function run() {
+  const v = document.getElementById('v');
+  const defs = [];
+  if (WITH_AUDIO) defs.push({ name: 'audio', mime: 'audio/mp4; codecs="mp4a.40.2"', files: ['segments/audio_init.mp4', 'segments/audio_1.mp4', 'segments/audio_2.mp4', 'segments/audio_3.mp4'] });
+  if (WITH_VIDEO) defs.push({ name: 'video', mime: 'video/webm; codecs="vp8"', files: ['segments/vp8vfr_init.webm', 'segments/vp8vfr_1.webm'] });
+  R.supported = defs.map(d => ({ name: d.name, ok: MediaSource.isTypeSupported(d.mime) }));
+  if (!defs.every(d => MediaSource.isTypeSupported(d.mime))) { R.error = 'unsupported types'; R.done = true; return; }
+  const data = {};
+  for (const d of defs) for (const f of d.files) data[f] = await fetchBuf(f);
+  const ms = new MediaSource();
+  const opened = waitEvent(ms, 'sourceopen', 10000);
+  v.src = URL.createObjectURL(ms);
+  await opened;
+  const t0 = performance.now();
+  const now = () => (performance.now() - t0) | 0;
+  const sbs = defs.map(d => {
+    const sb = ms.addSourceBuffer(d.mime);
+    const st = { sb, def: d, q: d.files.slice(), idx: 0, busy: false };
+    sb.addEventListener('updatestart', () => R.trace.push(now() + ' ' + d.name + ' updatestart'));
+    sb.addEventListener('updateend', () => { R.trace.push(now() + ' ' + d.name + ' updateend'); st.busy = false; if (mode !== 'seq') pump(st); });
+    sb.addEventListener('error', () => R.trace.push(now() + ' ' + d.name + ' ERROR event'));
+    return st;
+  });
+  function pump(st) {
+    if (st.busy || st.q.length === 0) return;
+    st.busy = true;
+    const f = st.q.shift();
+    R.trace.push(now() + ' ' + st.def.name + ' append ' + f + ' ' + data[f].byteLength + ' updating=' + st.sb.updating);
+    try { st.sb.appendBuffer(data[f]); } catch (e) { R.error = st.def.name + ' append: ' + e; st.busy = false; }
+  }
+  R.activeAtStart = ms.activeSourceBuffers.length;
+  const waitAll = () => new Promise(res => {
+    const start = performance.now();
+    const t = setInterval(() => {
+      const stuck = performance.now() - start > 12000;
+      if (sbs.every(s => s.q.length === 0 && !s.busy) || stuck) { clearInterval(t); res(stuck ? 'timeout' : 'ok'); }
+    }, 50);
+  });
+  try {
+    if (mode === 'seq') {
+      for (const st of sbs) {
+        for (const f of st.def.files) {
+          const ended = waitEvent(st.sb, 'updateend', 8000);
+          R.trace.push(now() + ' ' + st.def.name + ' append-seq ' + f + ' ' + data[f].byteLength);
+          st.sb.appendBuffer(data[f]);
+          await ended;
+        }
+      }
+    } else if (mode === 'audio-first' || mode === 'video-first') {
+      const order = mode === 'audio-first' ? ['audio', 'video'] : ['video', 'audio'];
+      const first = sbs.find(s => s.def.name === order[0]);
+      const ended = waitEvent(first.sb, 'updateend', 8000);
+      pump(first);
+      await ended;
+      if (DELAY) await new Promise(r => setTimeout(r, DELAY));
+      const second = sbs.find(s => s.def.name === order[1]);
+      pump(second);
+      pump(first);
+    } else if (mode === 'concurrent') {
+      // YouTube-style: append init to both SourceBuffers back-to-back in the same task.
+      for (const st of sbs) {
+        st.busy = true;
+        const f = st.q.shift();
+        R.trace.push(now() + ' ' + st.def.name + ' append-init ' + f + ' ' + data[f].byteLength);
+        try { st.sb.appendBuffer(data[f]); } catch (e) { R.error = st.def.name + ' append-init: ' + e; st.busy = false; }
+      }
+    }
+    R.waitAll = mode === 'seq' ? 'ok' : await waitAll();
+    R.updatingAfter = sbs.map(s => s.sb.updating);
+    R.duration = ms.duration;
+    if (PRE_WAIT) await new Promise(r => setTimeout(r, PRE_WAIT));
+    if (DO_EOS) {
+      try { ms.endOfStream(); R.endOfStream = true; } catch (e) { R.endOfStream = 'ERR ' + e; }
+    } else { R.endOfStream = 'skipped'; }
+    log('appended all');
+    let resolved = false, rejected = null;
+    try {
+      const p = v.play();
+      R.playCalled = true;
+      const timer = new Promise((_, rej) => setTimeout(() => rej(new Error('play timeout')), 5000));
+      await Promise.race([p, timer]);
+      resolved = true;
+    } catch (e) { rejected = String(e); }
+    R.play = { resolved, rejected };
+    await new Promise(r => setTimeout(r, 4000));
+  } catch (e) { R.error = String(e); }
+  R.video = {
+    readyState: v.readyState, networkState: v.networkState, paused: v.paused,
+    currentTime: v.currentTime, duration: v.duration, videoWidth: v.videoWidth,
+    videoHeight: v.videoHeight,
+    error: v.error ? { code: v.error.code, message: v.error.message } : null,
+    bufferedLen: v.buffered.length,
+  };
+  R.activeAfter = ms.activeSourceBuffers.length;
+  R.done = true;
+}
+run().catch(e => { R.error = String(e); R.done = true; });
+</script>

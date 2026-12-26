@@ -8,6 +8,7 @@
 # except according to those terms.
 
 import datetime
+import hashlib
 import os
 import os.path as path
 import pathlib
@@ -390,7 +391,53 @@ def package_gstreamer_dlls(servo_exe_dir: str, target: BuildTarget) -> bool:
 
     for gst_lib in missing:
         print("ERROR: could not find required GStreamer DLL: " + gst_lib)
-    return not missing
+    if missing:
+        return False
+
+    return patch_gstreamer_mse_dll(servo_exe_dir)
+
+
+# GStreamer 1.28.3's libgstmse has a lock leak in `update_ready_state_for_init_segment()`
+# (gstmsesrc.c): when a MediaSource has a SourceBuffer whose init segment has not been
+# processed yet, the function returns early without unlocking `media_source_lock`. The next
+# `gst_mse_src_emit_streams()` call (e.g. when the second of YouTube's separate audio and video
+# SourceBuffers gets its init segment) then deadlocks, so only one stream is ever emitted and
+# the video track never plays. Patch the compiled early return to jump to the unlock path
+# instead (`return;` -> `goto done;`, bytes `eb 25` -> `eb 18`).
+GST_MSE_DLL_SHA256_ORIGINAL = "7d0421cae25c63f140d841d966904b8d3013ba2289958c562f2886987f3e7f9f"
+GST_MSE_DLL_SHA256_PATCHED = "55a26ce0c779d0fe4656eca21ed939f314fa5e80a85bd51cf6a1cd5a57b49f9f"
+GST_MSE_DLL_PATCH_OFFSET = 0xCBAB
+
+
+def patch_gstreamer_mse_dll(servo_exe_dir: str) -> bool:
+    dll_path = path.join(servo_exe_dir, "gstmse-1.0-0.dll")
+    if not os.path.exists(dll_path):
+        print("ERROR: could not find gstmse-1.0-0.dll in " + servo_exe_dir)
+        return False
+
+    data = bytearray(pathlib.Path(dll_path).read_bytes())
+    digest = hashlib.sha256(data).hexdigest()
+    if digest == GST_MSE_DLL_SHA256_PATCHED:
+        print(" • gstmse-1.0-0.dll is already patched")
+        return True
+    if digest != GST_MSE_DLL_SHA256_ORIGINAL:
+        print(f"ERROR: unexpected gstmse-1.0-0.dll hash {digest}; refusing to patch unknown binary")
+        return False
+
+    offset = GST_MSE_DLL_PATCH_OFFSET
+    if data[offset - 4 : offset] != bytes.fromhex("85ed75d5") or data[offset : offset + 2] != bytes.fromhex("eb25"):
+        print("ERROR: gstmse-1.0-0.dll does not contain the expected code at the patch site")
+        return False
+
+    data[offset + 1] = 0x18
+    if hashlib.sha256(data).hexdigest() != GST_MSE_DLL_SHA256_PATCHED:
+        print("ERROR: gstmse-1.0-0.dll patch verification failed")
+        return False
+
+    os.chmod(dll_path, stat.S_IWUSR)
+    pathlib.Path(dll_path).write_bytes(data)
+    print(" • Patched gstmse-1.0-0.dll (media_source_lock leak on partial init segments)")
+    return True
 
 
 def package_msvc_dlls(servo_exe_dir: str, target: BuildTarget) -> bool:
